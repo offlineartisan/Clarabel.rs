@@ -1,0 +1,73 @@
+-- Optimized 4-way striped AVX2/FMA CSC transpose axpby specification
+-- reusing `@rattle_dsp_proofs//dsp_core`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.dsp_core.specs.Csr use u32_at
+from Rattle.dsp_core.specs.Dot use dot_lane4_q, fir_mac_fma64
+from Rattle.dsp_core.specs.Lanes use lane_f64, zero64
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64, canonicalize
+from native.Bool use ltb
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.Bool use cond
+from std.List use List
+
+-- Per-lane FMA accumulation over `blk` 4-wide SIMD blocks starting at `start`.
+abbrev pub csc_lane4_fma :
+    List Float → List ℕ → List Float → ℕ → ℕ → ℕ → Float
+csc_lane4_fma _ _ _ _ _ zero = zero64
+csc_lane4_fma nzval rowval x start lane (suc blk) =
+    fir_mac_fma64
+        (csc_lane4_fma nzval rowval x start lane blk)
+        (lane_f64 nzval (start + blk * 4 + lane))
+        (lane_f64 x (u32_at rowval (start + blk * 4 + lane)))
+
+-- Sequential FMA tail accumulation for `t` remaining elements starting at `off`.
+abbrev pub csc_tail_fma :
+    List Float → List ℕ → List Float → ℕ → Float → ℕ → Float
+csc_tail_fma _ _ _ _ acc zero = canonicalize acc
+csc_tail_fma nzval rowval x off acc (suc t) =
+    fir_mac_fma64
+        (csc_tail_fma nzval rowval x off acc t)
+        (lane_f64 nzval (off + t))
+        (lane_f64 x (u32_at rowval (off + t)))
+
+-- Full optimized IEEE-754 binary64 column axpby:
+-- 4-way SIMD FMA dot + pairwise reduction + scalar FMA tail, then `fma(a, dot, b * y0)`.
+abbrev pub csc_col_acc_opt :
+    List Float → List ℕ → List Float → ℕ → ℕ → Float → Float → Float → Float
+csc_col_acc_opt nzval rowval x start end y0 a b =
+    let len = end - start in
+    let blks = len / 4 in
+    let main_end = start + blks * 4 in
+    let init_dot = cond (ltb 0 blks)
+        (add binary64
+            (add binary64
+                (csc_lane4_fma nzval rowval x start 0 blks)
+                (csc_lane4_fma nzval rowval x start 1 blks))
+            (add binary64
+                (csc_lane4_fma nzval rowval x start 2 blks)
+                (csc_lane4_fma nzval rowval x start 3 blks)))
+        zero64 in
+    let dot = csc_tail_fma nzval rowval x main_end init_dot (end - main_end) in
+    fir_mac_fma64 (mul binary64 b y0) a dot
+
+-- Exact rational (ℚ) 4-way striped dot + scalar tail specification.
+abbrev pub csc_col_dot_4way_q :
+    (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℕ → ℚ
+csc_col_dot_4way_q u v blks zero =
+    (dot_lane4_q u v 0 blks +ℚ dot_lane4_q u v 1 blks)
+    +ℚ (dot_lane4_q u v 2 blks +ℚ dot_lane4_q u v 3 blks)
+csc_col_dot_4way_q u v blks (suc rem) =
+    csc_col_dot_4way_q u v blks rem
+    +ℚ u (blks * 4 + rem) *ℚ v (blks * 4 + rem)
+
+-- Exact rational (ℚ) optimized column axpby with hoisted scalar `a`.
+abbrev pub csc_col_axpby_4way_q :
+    (ℕ → ℚ) → (ℕ → ℕ) → (ℕ → ℚ) → ℕ → ℚ → ℚ → ℚ → ℕ → ℕ → ℚ
+csc_col_axpby_4way_q nzval rowval x start y0 a b blks rem =
+    b *ℚ y0
+    +ℚ a *ℚ csc_col_dot_4way_q
+        (λ t. nzval (start + t))
+        (λ t. x (rowval (start + t)))
+        blks rem

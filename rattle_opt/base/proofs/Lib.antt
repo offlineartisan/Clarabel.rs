@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Rattle.clarabel_base.crate.needs use csc_axpby_t_f64_base-loop-k-preserved-goal
+from Rattle.clarabel_base.specs use csc_col_acc_base_steps
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.dsp_core.specs.Csr use u32_at
+from Rattle.dsp_core.specs.Dot use fir_mac64
+from Rattle.dsp_core.specs.Lanes use lane_f64
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-l, canon-idem, mul-canon-l
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use elem_lane_f64
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use binary64
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    (with_elements, auto, at_set_same, at_set_other, add-canon-l, mul-canon-l, canon-idem, elem_lane_f64)
+
+pub csc_axpby_t_f64_base-loop-k-preserved {𝓁} :
+    csc_axpby_t_f64_base-loop-k-preserved-goal {𝓁}
+csc_axpby_t_f64_base-loop-k-preserved known =
+    let hstep : known.k.result - known.start.result ≡ suc (known.loop-k.k - known.start.result) = omega in
+    let hidx : known.start.result + (known.loop-k.k - known.start.result) ≡ known.loop-k.k = omega in
+    let hval = elem_lane_f64 known.args.nzval.now known.loop-k.k known.loop-k.k known.element-nzval.value refl known.element-nzval.is in
+    let hrow : known.element-rowval.value ≡ u32_at known.args.rowval.now known.loop-k.k =
+        grind (known.element-rowval.is, with_elements) in
+    let hx = elem_lane_f64 known.args.x.now known.row.result (u32_at known.args.rowval.now known.loop-k.k)
+        known.element-x.value (sym (known.row.is ∙ hrow)) known.element-x.is in
+    let prev = csc_col_acc_base_steps known.args.nzval.now known.args.rowval.now known.args.x.now
+        known.start.result (lane_f64 known.args.y.old known.loop-j.j)
+        known.args.a known.args.b
+        (known.loop-k.k - known.start.result) in
+    let hsc =
+        sym (mul-canon-l binary64 known.mul64-scaled.result known.element-x.value)
+        ∙ ap (λ s. mul binary64 s known.element-x.value) known.mul64-scaled.ensures.value
+        ∙ ap (λ v. mul binary64 (mul binary64 known.args.a v) known.element-x.value) hval
+        ∙ ap (λ xv. mul binary64 (mul binary64 known.args.a (lane_f64 known.args.nzval.now known.loop-k.k)) xv) hx in
+    let htot =
+        known.fir_mac64-acc.ensures.value
+        ∙ sym (add-canon-l binary64 known.loop-k.acc (mul binary64 known.mul64-scaled.result known.element-x.value))
+        ∙ ap (λ acc. fir_mac64 acc known.mul64-scaled.result known.element-x.value) known.loop-k.invariant.2
+        ∙ ap (λ p. add binary64 prev p) hsc
+        ∙ sym (ap (λ idx. fir_mac64 prev
+            (mul binary64 known.args.a (lane_f64 known.args.nzval.now idx))
+            (lane_f64 known.args.x.now (u32_at known.args.rowval.now idx))) hidx)
+        ∙ sym (ap (csc_col_acc_base_steps known.args.nzval.now known.args.rowval.now known.args.x.now
+            known.start.result (lane_f64 known.args.y.old known.loop-j.j)
+            known.args.a known.args.b) hstep) in
+    (omega, omega, htot)

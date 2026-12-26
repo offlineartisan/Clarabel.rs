@@ -1,0 +1,55 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified Clarabel.rs baseline (`clarabel_base`) and
+//! 4-way striped AVX2/FMA (`clarabel_opt`) CSC transpose SpMV (`_csc_axpby_T`) kernels.
+
+ghost { from Rattle.dsp_core.specs.Csr use valid_csr };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn clarabel_rattle_csc_axpby_t_f64_base(
+    m: usize,
+    n: usize,
+    nnz: usize,
+    colptr: &[u32],
+    rowval: &[u32],
+    nzval: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    a: f64,
+    b: f64,
+)
+    requires {
+        valid_csr colptr.now rowval.now nnz m n
+        × (length nzval.now ≡ nnz)
+        × (length x.now ≡ m)
+        × (length y.old ≡ n)
+    }
+    ensures { length y.new ≡ n }
+{
+    clarabel_base::csc_axpby_t_f64_base(m, n, nnz, colptr, rowval, nzval, x, y, a, b);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn clarabel_rattle_csc_axpby_t_f64_opt(
+    m: usize,
+    n: usize,
+    nnz: usize,
+    colptr: &[u32],
+    rowval: &[u32],
+    nzval: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    a: f64,
+    b: f64,
+)
+    requires {
+        valid_csr colptr.now rowval.now nnz m n
+        × (length nzval.now ≡ nnz)
+        × (length x.now ≡ m)
+        × (length y.old ≡ n)
+    }
+    ensures { length y.new ≡ n }
+{
+    clarabel_opt::csc_axpby_t_f64_opt(m, n, nnz, colptr, rowval, nzval, x, y, a, b);
+}
