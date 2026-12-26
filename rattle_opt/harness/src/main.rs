@@ -3,78 +3,100 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
 
-/// Minimal local `algebra` module exposing the exact types/traits that
-/// `src/algebra/csc/matrix_math.rs` imports via `use crate::algebra::*;`,
-/// allowing us to compile and execute Clarabel's verbatim `matrix_math.rs`
-/// without altering Clarabel's public API.
-#[allow(dead_code, non_snake_case)]
-pub mod algebra {
-    pub use clarabel::algebra::{FloatT, VectorMath};
+macro_rules! define_matrix_math_arm {
+    ($mod_name:ident, $file_name:expr) => {
+        #[allow(dead_code, non_snake_case)]
+        mod $mod_name {
+            pub mod local_alg {
+                pub use clarabel::algebra::{FloatT, VectorMath};
 
-    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-    pub enum MatrixTriangle {
-        Triu,
-        Tril,
-    }
+                #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+                pub enum MatrixTriangle {
+                    Triu,
+                    Tril,
+                }
 
-    pub struct CscMatrix<T = f64> {
-        pub m: usize,
-        pub n: usize,
-        pub colptr: Vec<usize>,
-        pub rowval: Vec<usize>,
-        pub nzval: Vec<T>,
-    }
+                pub struct CscMatrix<T = f64> {
+                    pub m: usize,
+                    pub n: usize,
+                    pub colptr: Vec<usize>,
+                    pub rowval: Vec<usize>,
+                    pub nzval: Vec<T>,
+                }
 
-    impl<T> CscMatrix<T> {
-        pub fn t(&self) -> Adjoint<'_, Self> {
-            Adjoint { src: self }
+                pub struct Adjoint<'a, M> {
+                    pub src: &'a M,
+                }
+
+                pub struct Symmetric<'a, M> {
+                    pub src: &'a M,
+                    pub uplo: MatrixTriangle,
+                }
+
+                pub trait MatrixVectorMultiply<T> {
+                    fn gemv(&self, y: &mut [T], x: &[T], a: T, b: T);
+                }
+
+                pub trait SymMatrixMath<T> {
+                    fn symv(&self, y: &mut [T], x: &[T], a: T, b: T);
+                    fn quad_form(&self, y: &[T], x: &[T]) -> T;
+                }
+
+                pub trait MatrixMath<T> {
+                    fn col_sums(&self, sums: &mut [T]);
+                    fn row_sums(&self, sums: &mut [T]);
+                    fn col_norms(&self, norms: &mut [T]);
+                    fn col_norms_no_reset(&self, norms: &mut [T]);
+                    fn col_norms_sym(&self, norms: &mut [T]);
+                    fn col_norms_sym_no_reset(&self, norms: &mut [T]);
+                    fn row_norms(&self, norms: &mut [T]);
+                    fn row_norms_no_reset(&self, norms: &mut [T]);
+                }
+
+                pub trait MatrixMathMut<T> {
+                    fn scale(&mut self, c: T);
+                    fn negate(&mut self);
+                    fn lscale(&mut self, l: &[T]);
+                    fn rscale(&mut self, r: &[T]);
+                    fn lrscale(&mut self, l: &[T], r: &[T]);
+                }
+            }
+
+            mod impls {
+                use super::local_alg;
+                include!(concat!(env!("OUT_DIR"), "/", $file_name));
+
+                #[inline(never)]
+                pub fn call_axpby_t(
+                    A: &local_alg::CscMatrix<f64>,
+                    y: &mut [f64],
+                    x: &[f64],
+                    a: f64,
+                    b: f64,
+                ) {
+                    _csc_axpby_T(A, y, x, a, b);
+                }
+
+                #[inline(never)]
+                pub fn call_axpby_n(
+                    A: &local_alg::CscMatrix<f64>,
+                    y: &mut [f64],
+                    x: &[f64],
+                    a: f64,
+                    b: f64,
+                ) {
+                    _csc_axpby_N(A, y, x, a, b);
+                }
+            }
+
+            pub use impls::{call_axpby_n, call_axpby_t};
+            pub use local_alg::CscMatrix;
         }
-    }
-
-    pub struct Adjoint<'a, M> {
-        pub src: &'a M,
-    }
-
-    pub struct Symmetric<'a, M> {
-        pub src: &'a M,
-        pub uplo: MatrixTriangle,
-    }
-
-    pub trait MatrixVectorMultiply<T> {
-        fn gemv(&self, y: &mut [T], x: &[T], a: T, b: T);
-    }
-
-    pub trait SymMatrixMath<T> {
-        fn symv(&self, y: &mut [T], x: &[T], a: T, b: T);
-        fn quad_form(&self, y: &[T], x: &[T]) -> T;
-    }
-
-    pub trait MatrixMath<T> {
-        fn col_sums(&self, sums: &mut [T]);
-        fn row_sums(&self, sums: &mut [T]);
-        fn col_norms(&self, norms: &mut [T]);
-        fn col_norms_no_reset(&self, norms: &mut [T]);
-        fn col_norms_sym(&self, norms: &mut [T]);
-        fn col_norms_sym_no_reset(&self, norms: &mut [T]);
-        fn row_norms(&self, norms: &mut [T]);
-        fn row_norms_no_reset(&self, norms: &mut [T]);
-    }
-
-    pub trait MatrixMathMut<T> {
-        fn scale(&mut self, c: T);
-        fn negate(&mut self);
-        fn lscale(&mut self, l: &[T]);
-        fn rscale(&mut self, r: &[T]);
-        fn lrscale(&mut self, l: &[T], r: &[T]);
-    }
+    };
 }
 
-#[allow(dead_code, non_snake_case)]
-mod matrix_math_under_test {
-    include!(concat!(env!("OUT_DIR"), "/matrix_math_under_test.rs"));
-}
-
-use crate::algebra::{CscMatrix as LocalCscMatrix, MatrixVectorMultiply};
+define_matrix_math_arm!(upstream_arm, "upstream_matrix_math.rs");
+define_matrix_math_arm!(candidate_arm, "candidate_matrix_math.rs");
 
 extern "C" {
     fn clarabel_rattle_csc_axpby_t_f64_base(
@@ -136,13 +158,64 @@ impl XorShift64 {
 
 struct CscCase {
     name: String,
-    mat: LocalCscMatrix<f64>,
+    up_mat: upstream_arm::CscMatrix<f64>,
+    cand_mat: candidate_arm::CscMatrix<f64>,
     colptr_u32: Vec<u32>,
     rowval_u32: Vec<u32>,
     x: Vec<f64>,
     y0: Vec<f64>,
     a: f64,
     b: f64,
+}
+
+fn build_case(
+    name: String,
+    m: usize,
+    n: usize,
+    colptr: Vec<usize>,
+    rowval: Vec<usize>,
+    nzval: Vec<f64>,
+    x: Vec<f64>,
+    y0: Vec<f64>,
+    a: f64,
+    b: f64,
+) -> CscCase {
+    let check_mat = clarabel::algebra::CscMatrix::new(
+        m,
+        n,
+        colptr.clone(),
+        rowval.clone(),
+        nzval.clone(),
+    );
+    assert!(check_mat.check_format().is_ok());
+
+    let colptr_u32: Vec<u32> = colptr.iter().map(|&v| v as u32).collect();
+    let rowval_u32: Vec<u32> = rowval.iter().map(|&v| v as u32).collect();
+    let up_mat = upstream_arm::CscMatrix {
+        m,
+        n,
+        colptr: colptr.clone(),
+        rowval: rowval.clone(),
+        nzval: nzval.clone(),
+    };
+    let cand_mat = candidate_arm::CscMatrix {
+        m,
+        n,
+        colptr,
+        rowval,
+        nzval,
+    };
+    CscCase {
+        name,
+        up_mat,
+        cand_mat,
+        colptr_u32,
+        rowval_u32,
+        x,
+        y0,
+        a,
+        b,
+    }
 }
 
 fn make_random_csc(
@@ -190,37 +263,9 @@ fn make_random_csc(
         }
         colptr.push(rowval.len());
     }
-    // Validate via real clarabel::algebra::CscMatrix::check_format
-    let check_mat = clarabel::algebra::CscMatrix::new(
-        m,
-        n,
-        colptr.clone(),
-        rowval.clone(),
-        nzval.clone(),
-    );
-    assert!(check_mat.check_format().is_ok());
-
-    let colptr_u32: Vec<u32> = colptr.iter().map(|&v| v as u32).collect();
-    let rowval_u32: Vec<u32> = rowval.iter().map(|&v| v as u32).collect();
     let x: Vec<f64> = (0..m).map(|_| rng.next_f64()).collect();
     let y0: Vec<f64> = (0..n).map(|_| rng.next_f64()).collect();
-    let mat = LocalCscMatrix {
-        m,
-        n,
-        colptr,
-        rowval,
-        nzval,
-    };
-    CscCase {
-        name: name.to_string(),
-        mat,
-        colptr_u32,
-        rowval_u32,
-        x,
-        y0,
-        a,
-        b,
-    }
+    build_case(name.to_string(), m, n, colptr, rowval, nzval, x, y0, a, b)
 }
 
 fn make_edge_lengths_csc(a: f64, b: f64, seed: u64) -> CscCase {
@@ -241,51 +286,35 @@ fn make_edge_lengths_csc(a: f64, b: f64, seed: u64) -> CscCase {
         }
         colptr.push(rowval.len());
     }
-    let check_mat = clarabel::algebra::CscMatrix::new(
-        m,
-        n,
-        colptr.clone(),
-        rowval.clone(),
-        nzval.clone(),
-    );
-    assert!(check_mat.check_format().is_ok());
-
-    let colptr_u32: Vec<u32> = colptr.iter().map(|&v| v as u32).collect();
-    let rowval_u32: Vec<u32> = rowval.iter().map(|&v| v as u32).collect();
     let x: Vec<f64> = (0..m).map(|_| rng.next_f64()).collect();
     let y0: Vec<f64> = (0..n).map(|_| rng.next_f64()).collect();
-    let mat = LocalCscMatrix {
+    build_case(
+        format!("edge_lens_a{a}_b{b}"),
         m,
         n,
         colptr,
         rowval,
         nzval,
-    };
-    CscCase {
-        name: format!("edge_lens_a{a}_b{b}"),
-        mat,
-        colptr_u32,
-        rowval_u32,
         x,
         y0,
         a,
         b,
-    }
+    )
 }
 
 fn run_rattle_base(c: &CscCase, y: &mut [f64]) {
-    let nnz = c.mat.nzval.len();
+    let nnz = c.cand_mat.nzval.len();
     unsafe {
         clarabel_rattle_csc_axpby_t_f64_base(
-            c.mat.m,
-            c.mat.n,
+            c.cand_mat.m,
+            c.cand_mat.n,
             nnz,
             c.colptr_u32.as_ptr(),
             c.colptr_u32.len(),
             c.rowval_u32.as_ptr(),
             c.rowval_u32.len(),
-            c.mat.nzval.as_ptr(),
-            c.mat.nzval.len(),
+            c.cand_mat.nzval.as_ptr(),
+            c.cand_mat.nzval.len(),
             c.x.as_ptr(),
             c.x.len(),
             y.as_mut_ptr(),
@@ -297,18 +326,18 @@ fn run_rattle_base(c: &CscCase, y: &mut [f64]) {
 }
 
 fn run_rattle_opt(c: &CscCase, y: &mut [f64]) {
-    let nnz = c.mat.nzval.len();
+    let nnz = c.cand_mat.nzval.len();
     unsafe {
         clarabel_rattle_csc_axpby_t_f64_opt(
-            c.mat.m,
-            c.mat.n,
+            c.cand_mat.m,
+            c.cand_mat.n,
             nnz,
             c.colptr_u32.as_ptr(),
             c.colptr_u32.len(),
             c.rowval_u32.as_ptr(),
             c.rowval_u32.len(),
-            c.mat.nzval.as_ptr(),
-            c.mat.nzval.len(),
+            c.cand_mat.nzval.as_ptr(),
+            c.cand_mat.nzval.len(),
             c.x.as_ptr(),
             c.x.len(),
             y.as_mut_ptr(),
@@ -317,11 +346,6 @@ fn run_rattle_opt(c: &CscCase, y: &mut [f64]) {
             c.b,
         );
     }
-}
-
-#[inline(never)]
-fn run_native(c: &CscCase, y: &mut [f64]) {
-    c.mat.t().gemv(y, &c.x, c.a, c.b);
 }
 
 fn ulp_diff(a: f64, b: f64) -> u64 {
@@ -353,66 +377,72 @@ fn parity_suite() -> Vec<CscCase> {
 
 fn run_parity() {
     let cases = parity_suite();
-    let mut worst_abs_native_vs_base = 0.0f64;
-    let mut worst_abs_native_vs_opt = 0.0f64;
-    let mut worst_abs_opt_vs_base = 0.0f64;
+    let mut worst_up_base = 0.0f64;
+    let mut worst_cand_up = 0.0f64;
+    let mut worst_cand_opt = 0.0f64;
     let mut total_outputs = 0usize;
 
     for c in &cases {
-        let mut y_nat = c.y0.clone();
+        let mut y_up = c.y0.clone();
+        let mut y_cand = c.y0.clone();
         let mut y_base = c.y0.clone();
         let mut y_opt = c.y0.clone();
-        run_native(c, &mut y_nat);
+        upstream_arm::call_axpby_t(&c.up_mat, &mut y_up, &c.x, c.a, c.b);
+        candidate_arm::call_axpby_t(&c.cand_mat, &mut y_cand, &c.x, c.a, c.b);
         run_rattle_base(c, &mut y_base);
         run_rattle_opt(c, &mut y_opt);
 
-        let mut max_nb = 0.0f64;
-        let mut max_no = 0.0f64;
-        let mut max_ob = 0.0f64;
-        let mut max_ulp_nb = 0u64;
-        let mut max_ulp_ob = 0u64;
-        for j in 0..c.mat.n {
-            assert!(y_nat[j].is_finite(), "non-finite native in {}", c.name);
-            assert!(y_base[j].is_finite(), "non-finite base in {}", c.name);
-            assert!(y_opt[j].is_finite(), "non-finite opt in {}", c.name);
-            let d_nb = (y_nat[j] - y_base[j]).abs();
-            let d_no = (y_nat[j] - y_opt[j]).abs();
-            let d_ob = (y_opt[j] - y_base[j]).abs();
-            max_nb = max_nb.max(d_nb);
-            max_no = max_no.max(d_no);
-            max_ob = max_ob.max(d_ob);
-            max_ulp_nb = max_ulp_nb.max(ulp_diff(y_nat[j], y_base[j]));
-            max_ulp_ob = max_ulp_ob.max(ulp_diff(y_opt[j], y_base[j]));
+        let mut max_ub = 0.0f64;
+        let mut max_cu = 0.0f64;
+        let mut max_co = 0.0f64;
+        let mut max_ulp_ub = 0u64;
+        let mut max_ulp_cu = 0u64;
+        for j in 0..c.cand_mat.n {
+            assert!(y_up[j].is_finite() && y_cand[j].is_finite() && y_base[j].is_finite() && y_opt[j].is_finite());
+            max_ub = max_ub.max((y_up[j] - y_base[j]).abs());
+            max_cu = max_cu.max((y_cand[j] - y_up[j]).abs());
+            max_co = max_co.max((y_cand[j] - y_opt[j]).abs());
+            max_ulp_ub = max_ulp_ub.max(ulp_diff(y_up[j], y_base[j]));
+            max_ulp_cu = max_ulp_cu.max(ulp_diff(y_cand[j], y_up[j]));
             assert!(
-                d_nb < 1e-11 && d_no < 1e-11 && d_ob < 1e-11,
-                "parity mismatch in {} col {}: nat={} base={} opt={}",
+                (y_up[j] - y_base[j]).abs() < 1e-11
+                    && (y_cand[j] - y_up[j]).abs() < 1e-11
+                    && (y_cand[j] - y_opt[j]).abs() < 1e-11,
+                "parity mismatch in {} col {}",
                 c.name,
-                j,
-                y_nat[j],
-                y_base[j],
-                y_opt[j]
+                j
             );
         }
-        total_outputs += c.mat.n;
-        worst_abs_native_vs_base = worst_abs_native_vs_base.max(max_nb);
-        worst_abs_native_vs_opt = worst_abs_native_vs_opt.max(max_no);
-        worst_abs_opt_vs_base = worst_abs_opt_vs_base.max(max_ob);
+        total_outputs += c.cand_mat.n;
+        worst_up_base = worst_up_base.max(max_ub);
+        worst_cand_up = worst_cand_up.max(max_cu);
+        worst_cand_opt = worst_cand_opt.max(max_co);
         println!(
-            "PARITY {:32} n={:4} nnz={:6} | max|nat-base|={:.3e} (ulp={:3}) | max|opt-base|={:.3e} (ulp={:3}) | max|nat-opt|={:.3e}",
-            c.name, c.mat.n, c.mat.nzval.len(), max_nb, max_ulp_nb, max_ob, max_ulp_ob, max_no
+            "PARITY {:32} n={:4} nnz={:6} | |up-rbase|={:.2e}(ulp={:2}) | |cand-up|={:.2e}(ulp={:4}) | |cand-ropt|={:.2e}",
+            c.name, c.cand_mat.n, c.cand_mat.nzval.len(), max_ub, max_ulp_ub, max_cu, max_ulp_cu, max_co
         );
+
+        // Also check _csc_axpby_N parity
+        let mut yn_up = c.x.clone();
+        let mut yn_cand = c.x.clone();
+        upstream_arm::call_axpby_n(&c.up_mat, &mut yn_up, &c.y0, c.a, c.b);
+        candidate_arm::call_axpby_n(&c.cand_mat, &mut yn_cand, &c.y0, c.a, c.b);
+        for i in 0..c.cand_mat.m {
+            let d = (yn_up[i] - yn_cand[i]).abs();
+            assert!(d < 1e-11, "axpby_N mismatch in {} row {}: up={} cand={}", c.name, i, yn_up[i], yn_cand[i]);
+        }
     }
     println!(
-        "PARITY PASS: {} cases, {} outputs | worst |nat-base|={:.3e} | worst |opt-base|={:.3e} | worst |nat-opt|={:.3e}",
+        "PARITY PASS: {} cases, {} outputs | worst |up-rbase|={:.3e} | worst |cand-up|={:.3e} | worst |cand-ropt|={:.3e}",
         cases.len(),
         total_outputs,
-        worst_abs_native_vs_base,
-        worst_abs_opt_vs_base,
-        worst_abs_native_vs_opt
+        worst_up_base,
+        worst_cand_up,
+        worst_cand_opt
     );
 }
 
-fn dump_ref(path: &str) {
+fn dump_ref(path: &str, use_candidate: bool) {
     let cases = vec![
         make_edge_lengths_csc(1.0, 0.0, 0x1001),
         make_edge_lengths_csc(-1.0, 0.0, 0x1002),
@@ -430,14 +460,18 @@ fn dump_ref(path: &str) {
         let mut y_nat = c.y0.clone();
         let mut y_base = c.y0.clone();
         let mut y_opt = c.y0.clone();
-        run_native(c, &mut y_nat);
+        if use_candidate {
+            candidate_arm::call_axpby_t(&c.cand_mat, &mut y_nat, &c.x, c.a, c.b);
+        } else {
+            upstream_arm::call_axpby_t(&c.up_mat, &mut y_nat, &c.x, c.a, c.b);
+        }
         run_rattle_base(c, &mut y_base);
         run_rattle_opt(c, &mut y_opt);
 
         let comma = if idx + 1 < cases.len() { "," } else { "" };
         writeln!(out, "  {{").unwrap();
         writeln!(out, "    \"name\": {:?},", c.name).unwrap();
-        writeln!(out, "    \"m\": {}, \"n\": {},", c.mat.m, c.mat.n).unwrap();
+        writeln!(out, "    \"m\": {}, \"n\": {},", c.cand_mat.m, c.cand_mat.n).unwrap();
         writeln!(
             out,
             "    \"a_bits\": {}, \"b_bits\": {},",
@@ -445,9 +479,9 @@ fn dump_ref(path: &str) {
             c.b.to_bits()
         )
         .unwrap();
-        writeln!(out, "    \"colptr\": {:?},", c.mat.colptr).unwrap();
-        writeln!(out, "    \"rowval\": {:?},", c.mat.rowval).unwrap();
-        let nz_bits: Vec<u64> = c.mat.nzval.iter().map(|v| v.to_bits()).collect();
+        writeln!(out, "    \"colptr\": {:?},", c.cand_mat.colptr).unwrap();
+        writeln!(out, "    \"rowval\": {:?},", c.cand_mat.rowval).unwrap();
+        let nz_bits: Vec<u64> = c.cand_mat.nzval.iter().map(|v| v.to_bits()).collect();
         let x_bits: Vec<u64> = c.x.iter().map(|v| v.to_bits()).collect();
         let y0_bits: Vec<u64> = c.y0.iter().map(|v| v.to_bits()).collect();
         let ynat_bits: Vec<u64> = y_nat.iter().map(|v| v.to_bits()).collect();
@@ -463,24 +497,11 @@ fn dump_ref(path: &str) {
     }
     writeln!(out, "]").unwrap();
     out.flush().unwrap();
-    println!("Dumped {} cases to {}", cases.len(), path);
 }
 
-fn median_us<F: FnMut()>(mut f: F, warmup: usize, rounds: usize, iters_per_round: usize) -> f64 {
-    for _ in 0..warmup {
-        f();
-    }
-    let mut samples = Vec::with_capacity(rounds);
-    for _ in 0..rounds {
-        let t0 = Instant::now();
-        for _ in 0..iters_per_round {
-            f();
-        }
-        let dt = t0.elapsed().as_secs_f64() * 1e6 / (iters_per_round as f64);
-        samples.push(dt);
-    }
-    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    samples[rounds / 2]
+fn median(v: &mut [f64]) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
 }
 
 fn run_bench(rounds: usize) {
@@ -511,59 +532,124 @@ fn run_bench(rounds: usize) {
         ),
         (
             make_random_csc("L3_40000x20000_d20_neg1_0", 40000, 20000, 20, 0x4007, -1.0, 0.0),
-            5usize,
+            8usize,
         ),
         (
             make_random_csc("ShortCol_20000x10000_d2_neg1_0", 20000, 10000, 2, 0x4008, -1.0, 0.0),
-            50usize,
+            40usize,
         ),
     ];
 
+    println!("=== _csc_axpby_T (interleaved 4-arm median over {rounds} rounds, taskset -c 0) ===");
     println!(
-        "{:<32} {:>7} | {:>10} {:>10} {:>10} | {:>9} {:>9}",
-        "Workload", "nnz", "native_us", "rbase_us", "ropt_us", "rbase/nat", "rbase/ropt"
+        "{:<32} {:>7} | {:>9} {:>9} {:>9} {:>9} | {:>8} {:>8}",
+        "Workload", "nnz", "up_us", "cand_us", "rbase_us", "ropt_us", "up/cand", "up/ropt"
     );
+
     for (c, iters) in &workloads {
-        let mut y_nat = c.y0.clone();
+        let mut y_up = c.y0.clone();
+        let mut y_cand = c.y0.clone();
         let mut y_base = c.y0.clone();
         let mut y_opt = c.y0.clone();
 
-        let t_nat = median_us(
-            || {
-                run_native(c, &mut y_nat);
-                std::hint::black_box(&y_nat);
-            },
-            5,
-            rounds,
-            *iters,
-        );
-        let t_base = median_us(
-            || {
+        // Warmup all 4 arms
+        for _ in 0..5 {
+            upstream_arm::call_axpby_t(&c.up_mat, &mut y_up, &c.x, c.a, c.b);
+            candidate_arm::call_axpby_t(&c.cand_mat, &mut y_cand, &c.x, c.a, c.b);
+            run_rattle_base(c, &mut y_base);
+            run_rattle_opt(c, &mut y_opt);
+        }
+
+        let mut s_up = Vec::with_capacity(rounds);
+        let mut s_cand = Vec::with_capacity(rounds);
+        let mut s_base = Vec::with_capacity(rounds);
+        let mut s_opt = Vec::with_capacity(rounds);
+
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            for _ in 0..*iters {
+                upstream_arm::call_axpby_t(&c.up_mat, &mut y_up, &c.x, c.a, c.b);
+                std::hint::black_box(&y_up);
+            }
+            s_up.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+
+            let t0 = Instant::now();
+            for _ in 0..*iters {
+                candidate_arm::call_axpby_t(&c.cand_mat, &mut y_cand, &c.x, c.a, c.b);
+                std::hint::black_box(&y_cand);
+            }
+            s_cand.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+
+            let t0 = Instant::now();
+            for _ in 0..*iters {
                 run_rattle_base(c, &mut y_base);
                 std::hint::black_box(&y_base);
-            },
-            5,
-            rounds,
-            *iters,
-        );
-        let t_opt = median_us(
-            || {
+            }
+            s_base.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+
+            let t0 = Instant::now();
+            for _ in 0..*iters {
                 run_rattle_opt(c, &mut y_opt);
                 std::hint::black_box(&y_opt);
-            },
-            5,
-            rounds,
-            *iters,
-        );
+            }
+            s_opt.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+        }
+
+        let m_up = median(&mut s_up);
+        let m_cand = median(&mut s_cand);
+        let m_base = median(&mut s_base);
+        let m_opt = median(&mut s_opt);
         println!(
-            "{:<32} {:>7} | {:>10.3} {:>10.3} {:>10.3} | {:>8.2}x {:>8.2}x",
+            "{:<32} {:>7} | {:>9.3} {:>9.3} {:>9.3} {:>9.3} | {:>7.2}x {:>7.2}x",
             c.name,
-            c.mat.nzval.len(),
-            t_nat,
-            t_base,
-            t_opt,
-            t_base / t_nat,
-            t_base / t_opt
+            c.cand_mat.nzval.len(),
+            m_up,
+            m_cand,
+            m_base,
+            m_opt,
+            m_up / m_cand,
+            m_up / m_opt
+        );
+    }
+
+    println!("\n=== _csc_axpby_N (interleaved 2-arm median over {rounds} rounds, taskset -c 0) ===");
+    println!(
+        "{:<32} {:>7} | {:>9} {:>9} | {:>8}",
+        "Workload", "nnz", "up_us", "cand_us", "up/cand"
+    );
+    for (c, iters) in &workloads {
+        let mut yn_up = c.x.clone();
+        let mut yn_cand = c.x.clone();
+        for _ in 0..5 {
+            upstream_arm::call_axpby_n(&c.up_mat, &mut yn_up, &c.y0, c.a, c.b);
+            candidate_arm::call_axpby_n(&c.cand_mat, &mut yn_cand, &c.y0, c.a, c.b);
+        }
+        let mut s_up = Vec::with_capacity(rounds);
+        let mut s_cand = Vec::with_capacity(rounds);
+        for _ in 0..rounds {
+            let t0 = Instant::now();
+            for _ in 0..*iters {
+                upstream_arm::call_axpby_n(&c.up_mat, &mut yn_up, &c.y0, c.a, c.b);
+                std::hint::black_box(&yn_up);
+            }
+            s_up.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+
+            let t0 = Instant::now();
+            for _ in 0..*iters {
+                candidate_arm::call_axpby_n(&c.cand_mat, &mut yn_cand, &c.y0, c.a, c.b);
+                std::hint::black_box(&yn_cand);
+            }
+            s_cand.push(t0.elapsed().as_secs_f64() * 1e6 / (*iters as f64));
+        }
+        let m_up = median(&mut s_up);
+        let m_cand = median(&mut s_cand);
+        println!(
+            "{:<32} {:>7} | {:>9.3} {:>9.3} | {:>7.2}x",
+            c.name,
+            c.cand_mat.nzval.len(),
+            m_up,
+            m_cand,
+            m_up / m_cand
         );
     }
 }
@@ -572,7 +658,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         eprintln!(
-            "Usage: clarabel-rattle-harness [--parity | --bench [rounds] | --dump-ref <path>]"
+            "Usage: clarabel-rattle-harness [--parity | --bench [rounds] | --dump-both <up.json> <cand.json>]"
         );
         std::process::exit(2);
     }
@@ -582,9 +668,11 @@ fn main() {
             let rounds = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(25);
             run_bench(rounds);
         }
-        "--dump-ref" => {
-            let path = args.get(2).expect("missing path for --dump-ref");
-            dump_ref(path);
+        "--dump-both" => {
+            let p_up = args.get(2).expect("missing upstream json path");
+            let p_cand = args.get(3).expect("missing candidate json path");
+            dump_ref(p_up, false);
+            dump_ref(p_cand, true);
         }
         other => {
             eprintln!("Unknown mode: {other}");
