@@ -2,3 +2,5 @@ bazel-*
 build/
 harness/target/
 harness/Cargo.lock
+.bazelrc.local
+MODULE.bazel.lock

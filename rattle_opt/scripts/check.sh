@@ -15,8 +15,8 @@ if rg -n '\baxiom\b|\bunproved\b|proved\s*=\s*False' \
 fi
 echo "OK: 0 axioms/unproved in rattle_opt/"
 
-if [ -f /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py ]; then
-    dup_out="$(python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra "$RO_DIR")"
+if [ -f ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py ]; then
+    dup_out="$(python3 ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py --min 2 --extra "$RO_DIR")"
     echo "$dup_out"
     if echo "$dup_out" | grep -qE '^[0-9]'; then
         echo "FAIL: dsp_core duplicate detected"
@@ -26,9 +26,9 @@ fi
 
 (
     cd "$RO_DIR"
-    bazel test --nocache_test_results --disk_cache="$DC" \
+    bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --nocache_test_results --disk_cache="$DC" \
         @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
-    bazel build --disk_cache="$DC" //:clarabel_bridge //:libclarabel_rattle.so
+    bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$DC" //:clarabel_bridge //:libclarabel_rattle.so
 )
 mkdir -p "$RO_DIR/build"
 cp -f "$RO_DIR/bazel-bin/libclarabel_rattle.so" "$RO_DIR/build/"

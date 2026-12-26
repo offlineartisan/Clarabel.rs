@@ -2,7 +2,7 @@
 
 ## 0. Session Metadata & Upstream Policy Record
 
-- **Repository:** `oxfordcontrol/Clarabel.rs` (local checkout `/home/offlineartisan/code/rattle-scratchpad/Clarabel.rs`)
+- **Repository:** `oxfordcontrol/Clarabel.rs` (local checkout `<repo>`)
 - **Base commit (`upstream/main`):** `f0fd359` (`Merge pull request #262 from oxfordcontrol/mg-fix-no-feature-compile-error`)
 - **Branches:**
   - `rattle-opt`: Rattle proofs, Bazel module, C ABI header, Rust FFI parity & benchmark harness, ledgers, PR draft.
